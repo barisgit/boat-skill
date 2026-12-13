@@ -1,0 +1,17 @@
+{
+	"name": "boat-skill",
+	"private": true,
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"typecheck": "bun --check",
+		"lint": "biome check --error-on-warnings .",
+		"format": "biome check --write --error-on-warnings .",
+		"test": "bun test",
+		"ci": "bun run typecheck && bun run lint && bun run test"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.2",
+		"@types/bun": "1.4.3"
+	}
+}
