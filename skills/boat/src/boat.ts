@@ -159,7 +159,10 @@ export async function run(
 		for await (const line of lines(proc.stdout)) {
 			const frame = parseFrame(line);
 			if (frame.type === "exit" && typeof frame.exitCode === "number") {
-				exitCode = frame.exitCode;
+				exitCode = frame.timedOut === true ? 124 : frame.exitCode;
+				if (frame.oomKilled === true) {
+					emit("boat: the command was killed for running out of memory\n");
+				}
 			}
 			emit(frameData(frame, line));
 		}
@@ -186,7 +189,14 @@ export async function run(
 	);
 }
 
-type Frame = { type?: string; data?: unknown; error?: unknown; exitCode?: unknown };
+type Frame = {
+	type?: string;
+	data?: unknown;
+	error?: unknown;
+	exitCode?: unknown;
+	timedOut?: unknown;
+	oomKilled?: unknown;
+};
 
 function parseFrame(line: string): Frame {
 	try {

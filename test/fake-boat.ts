@@ -77,8 +77,9 @@ switch (args[0]) {
 			...(timeout ? { timeout } : {}),
 		});
 		if (proc.signalCode) {
-			out({ type: "stdout", data: proc.stdout.toString() });
-			process.exit(124);
+			// Real boat: the exit frame says 143 and timedOut, and the CLI exits 143.
+			out({ type: "exit", exitCode: 143, signal: "SIGTERM", timedOut: true });
+			process.exit(143);
 		}
 		out({ type: "started" });
 		out({ type: "stdout", data: proc.stdout.toString() });
