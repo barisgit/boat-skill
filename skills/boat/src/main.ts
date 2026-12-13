@@ -28,9 +28,9 @@ Full output goes to a log under ~/.cache/boat-skill/logs, named in the summary.`
 
 const FAILED = 125;
 
-async function main(argv: string[]): Promise<number> {
+function parse(argv: string[]) {
 	const dash = argv.indexOf("--");
-	const { values, positionals } = parseArgs({
+	const parsed = parseArgs({
 		args: dash === -1 ? argv : argv.slice(0, dash),
 		allowPositionals: true,
 		options: {
@@ -44,8 +44,19 @@ async function main(argv: string[]): Promise<number> {
 			help: { type: "boolean", short: "h", default: false },
 		},
 	});
+	return { ...parsed, raw: dash === -1 ? [] : argv.slice(dash + 1) };
+}
+
+async function main(argv: string[]): Promise<number> {
+	let parsed: ReturnType<typeof parse>;
+	try {
+		parsed = parse(argv);
+	} catch (error) {
+		console.error(`${error instanceof Error ? error.message : error}\n\n${USAGE}`);
+		return 2;
+	}
+	const { values, positionals, raw } = parsed;
 	const [command, task] = positionals;
-	const raw = dash === -1 ? [] : argv.slice(dash + 1);
 
 	if (values.help || command === undefined) {
 		console.log(USAGE);
@@ -132,7 +143,7 @@ function report(summary: Summary, json: boolean, follow: boolean): void {
 		console.log(JSON.stringify(summary));
 		return;
 	}
-	const kept = summary.kept ? `kept ${summary.sandbox}` : `${summary.sandbox} deleted`;
+	const kept = summary.kept ? `${summary.sandbox} still up` : `${summary.sandbox} deleted`;
 	const from = summary.snapshot ? `${summary.warm} ${summary.snapshot}` : "cold";
 	console.log(
 		`exit ${summary.exitCode} · ${summary.seconds}s · ${summary.type} · ${from} · ~$${summary.estimatedDollars} · ${kept}`,
@@ -141,12 +152,15 @@ function report(summary: Summary, json: boolean, follow: boolean): void {
 	for (const path of summary.downloads) {
 		console.log(`got ${path}`);
 	}
+	for (const path of summary.missing) {
+		console.log(`missing ${path}`);
+	}
 }
 
 async function status(): Promise<number> {
 	const [machines, snapshots, limits] = await Promise.all([
 		boat.boatJson(["list", "--label", boat.LABEL]),
-		boat.savedSnapshots(),
+		boat.savedSnapshots().then((saved) => saved.map((s) => s.name)),
 		boat.boatJson(["limits"]),
 	]);
 	const list = (machines[0]?.sandboxes ?? machines) as Record<string, unknown>[];
@@ -161,14 +175,17 @@ function quote(arg: string): string {
 }
 
 let stopping = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
+for (const [signal, code] of [
+	["SIGINT", 130],
+	["SIGTERM", 143],
+] as const) {
 	process.on(signal, () => {
 		if (stopping) {
 			return;
 		}
 		stopping = true;
 		console.error(`boat-skill: ${signal}, deleting this run's machines`);
-		void cleanUp().finally(() => process.exit(130));
+		cleanUp().finally(() => process.exit(code));
 	});
 }
 

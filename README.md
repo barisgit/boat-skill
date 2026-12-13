@@ -25,7 +25,11 @@ log /home/me/.cache/boat-skill/logs/lume-ci-2026-12-13T18-02-11-000Z.log
 
 ## Install
 
-Needs [Bun](https://bun.sh) and the [boat CLI](https://docs.boat.dev/cli-reference), signed in. Copy or link `skills/boat` into your agent's skills directory. The skill's instructions are in [skills/boat/SKILL.md](skills/boat/SKILL.md).
+```sh
+npx skills add barisgit/boat-skill --global --agent claude-code --agent codex -y
+```
+
+Needs [Bun](https://bun.sh) and the [boat CLI](https://docs.boat.dev/cli-reference), signed in (`boat status`). Installers copy `skills/boat/` as it is. The skill's instructions are in [skills/boat/SKILL.md](skills/boat/SKILL.md).
 
 ## Develop
 

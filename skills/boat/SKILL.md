@@ -22,7 +22,7 @@ flowchart LR
   F --> T[run the task] --> D[download --get paths,<br/>delete the machine]
 ```
 
-Every run starts a fresh machine from the snapshot and deletes it afterwards, so runs never see each other's leftovers and can run in parallel. The snapshot's name carries a hash of the recipe's `setup`, `warm` and `keys` files. Changing a lockfile names a new snapshot. Until `warm` refreshes it, runs use the old one and say `stale`.
+Every run starts a fresh machine from the snapshot and deletes it afterwards, so runs never see each other's leftovers and can run in parallel. The snapshot's name carries a hash of the recipe's `setup` and `warm` commands and its `keys` files. Changing a lockfile names a new snapshot. Until `warm` refreshes it, runs use the old one and say `stale`. Each recipe keeps its two newest snapshots.
 
 ## Before the first run
 
@@ -32,7 +32,7 @@ Every run starts a fresh machine from the snapshot and deletes it afterwards, so
 
 ```toml
 version = 1
-name = "tend"                 # snapshot prefix; lowercase and dashes
+name = "tend"                 # snapshot prefix, unique in the boat account
 type = "large"                # small 2 vCPU, default 4, large 8, xlarge 16
 timeout = 3600                # seconds per task, then exit 124
 setup = "sudo apt-get install -y protobuf-compiler"   # once per fresh machine
@@ -48,15 +48,16 @@ The base image already has Docker, Rust, Node, Bun, Python, git and `gh`. Pin th
 
 ## Running
 
-- Start runs as background calls and wait for their completion report. A run prints its progress on stderr, then the last 30 lines of output and one summary line: exit code, seconds, machine size, which snapshot it used, estimated cost, and the log path. `--json` makes the summary one JSON object.
+- Runs take minutes: start them in the background if your harness can, and keep working. A run prints its progress on stderr, then the last 30 lines of output and one summary line: exit code, seconds, machine size, which snapshot it used, estimated cost, and the log path. `--json` makes the summary one JSON object.
 - Report the summary line and the lines that show the failure, not the whole log.
-- The exit code is the command's own. 124 means it hit the timeout. 125 means the tool failed, for example a broken recipe, a failed warm, or an API error. Nothing is left running in any of these cases.
+- The exit code is the command's own. 124 means it hit the timeout. 125 means the tool failed, for example a broken recipe, a failed warm, or an API error. The machine is deleted in every case, also on Ctrl-C. If a delete fails, the summary says `still up`. `status` lists anything left over.
 - `--get PATH` downloads build outputs under the project after the run, into `~/.cache/boat-skill/out/<machine>/`.
+- `--cold` starts from a bare machine and runs `setup` first; use it when the snapshot itself is suspect.
 - `--keep` leaves the machine up to inspect with `boat ssh ID`. Delete it with `boat delete ID --yes` when done.
 - `status` lists this skill's live machines, its saved snapshots, and the credit hours left.
 
 ## What goes to the machine
 
-The CLI pushes the files git would track: committed files plus untracked files that `.gitignore` does not exclude. `.git` stays local; the machine keeps its own one-commit-per-sync history, so tools that need a repository work. Machines start with `--no-env`, which leaves out the account's dashboard secrets. Pass a credential only when a task needs it and the user agreed, through `[env]` or `boat`'s own environments.
+The CLI pushes the files git would track: committed files plus untracked files that `.gitignore` does not exclude. `.git` stays local; the machine keeps its own one-commit-per-sync history, so tools that need a repository work. Machines start with `--no-env`, which leaves out the account's dashboard secrets. `[env]` is for plain settings, since the recipe file is usually committed. Don't put credentials in it.
 
 The machines are Linux x86_64 in the EU, with no GPU. They can't produce macOS or iOS builds, and they can't run tests that need a display server unless the project brings its own (Xvfb, the boat desktop).

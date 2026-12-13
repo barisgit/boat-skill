@@ -6,6 +6,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -55,10 +56,15 @@ fail = "exit 3"
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 function cli(...args: string[]) {
+	return cliWith({}, ...args);
+}
+
+function cliWith(extra: Record<string, string>, ...args: string[]) {
 	const proc = Bun.spawnSync(["bun", CLI, ...args], {
 		cwd: project,
 		env: {
 			...process.env,
+			...extra,
 			BOAT_BIN: join(base, "boat"),
 			FAKE_BOAT_DIR: fake,
 			XDG_CACHE_HOME: join(base, "cache"),
@@ -94,12 +100,15 @@ describe("run", () => {
 		cli("warm");
 		rmSync(join(project, "gone.txt"));
 		writeFileSync(join(project, "new.txt"), "new\n");
-		const result = cli("run", "--json", "--", "bash", "-c", "ls; git log --oneline | wc -l");
+		const script = "ls; git status --porcelain | wc -l; git show --stat HEAD | grep -c txt";
+		const result = cli("run", "--json", "--", "bash", "-c", script);
 		expect(result.code).toBe(0);
 		const log = readFileSync(JSON.parse(result.out.trim()).log, "utf8");
 		expect(log).toContain("new.txt");
 		expect(log).not.toContain("gone.txt");
 		expect(log).toMatch(/"removed": 1/);
+		// A clean tree whose last commit holds the change since the warm: new.txt and gone.txt.
+		expect(log).toMatch(/\n0\n2\n/);
 	});
 
 	test("a file edited before the warm but pushed after it still looks newer than the cached build", () => {
@@ -120,7 +129,9 @@ describe("run", () => {
 		writeFileSync(join(project, "deps.lock"), "v2\n");
 		expect(JSON.parse(cli("run", "ci", "--json").out.trim()).warm).toBe("stale");
 		cli("warm");
-		expect(readdirSync(join(fake, "saved"))).toHaveLength(1);
+		writeFileSync(join(project, "deps.lock"), "v3\n");
+		cli("warm");
+		expect(readdirSync(join(fake, "saved"))).toHaveLength(2);
 	});
 
 	test("passes the command's exit code through and downloads --get paths", () => {
@@ -128,6 +139,88 @@ describe("run", () => {
 		const got = cli("run", "ci", "--get", "out/builds", "--json");
 		const [path] = JSON.parse(got.out.trim()).downloads;
 		expect(readFileSync(path, "utf8")).toBe("built\n");
+	});
+});
+
+describe("sync edge cases and failures", () => {
+	test("a symlink re-pointed since the warm makes its new target look newer than the build", () => {
+		writeFileSync(join(project, "b.txt"), "b\n");
+		symlinkSync("a.txt", join(project, "cfg"));
+		cli("warm");
+		rmSync(join(project, "cfg"));
+		symlinkSync("b.txt", join(project, "cfg"));
+		const result = cli(
+			"run",
+			"--json",
+			"--",
+			"bash",
+			"-c",
+			"[ cfg -nt out/builds ] && echo cfg-newer",
+		);
+		expect(readFileSync(JSON.parse(result.out.trim()).log, "utf8")).toContain("cfg-newer");
+	});
+
+	test("a file that became a directory since the warm still syncs", () => {
+		cli("warm");
+		rmSync(join(project, "a.txt"));
+		mkdirSync(join(project, "a.txt"));
+		writeFileSync(join(project, "a.txt", "inner"), "x\n");
+		const result = cli("run", "--json", "--", "cat", "a.txt/inner");
+		expect(result.code).toBe(0);
+	});
+
+	test("--cold runs setup on the bare machine", () => {
+		writeFileSync(
+			join(project, ".boat.toml"),
+			'version = 1\nname = "demo"\nsetup = "touch /home/user/tool"\nwarm = "true"\n',
+		);
+		expect(cli("run", "--cold", "--", "test", "-f", "/home/user/tool").code).toBe(0);
+	});
+
+	test("a missing --get path is reported without hiding the command's exit code", () => {
+		const result = cli("run", "fail", "--get", "out/nothing", "--json");
+		expect(result.code).toBe(3);
+		expect(JSON.parse(result.out.trim())).toMatchObject({ exitCode: 3, missing: ["out/nothing"] });
+	});
+
+	test("hitting the timeout exits 124", () => {
+		writeFileSync(
+			join(project, ".boat.toml"),
+			'version = 1\nname = "demo"\nwarm = "true"\ntimeout = 1\n',
+		);
+		expect(cli("run", "--", "sleep", "5").code).toBe(124);
+	});
+
+	test("an exec that ends without the command's exit code is a tool failure, not the command's", () => {
+		cli("warm");
+		const result = cliWith({ FAKE_BOAT_EXEC_LOST: "marker" }, "run", "--", "echo", "marker");
+		expect(result.code).toBe(125);
+		expect(readdirSync(join(fake, "boxes"))).toEqual([]);
+	});
+
+	test("SIGTERM while boat new is still starting deletes the machine by its run label", async () => {
+		cli("warm");
+		const proc = Bun.spawn(["bun", CLI, "run", "ci"], {
+			cwd: project,
+			env: {
+				...process.env,
+				BOAT_BIN: join(base, "boat"),
+				FAKE_BOAT_DIR: fake,
+				FAKE_BOAT_HANG_NEW: "1",
+				XDG_CACHE_HOME: join(base, "cache"),
+			},
+			stderr: "pipe",
+		});
+		while (readdirSync(join(fake, "boxes")).length === 0) {
+			await Bun.sleep(50);
+		}
+		proc.kill("SIGTERM");
+		expect(await proc.exited).toBe(143);
+		expect(readdirSync(join(fake, "boxes"))).toEqual([]);
+	});
+
+	test("unknown flags are usage errors", () => {
+		expect(cli("run", "--nope").code).toBe(2);
 	});
 
 	test("tool failures exit 125 and leave no machine behind", () => {

@@ -87,14 +87,23 @@ export async function saveSnapshot(id: string, name: string): Promise<void> {
 	await boatJson(["snapshot", id, name]);
 }
 
-/** Names of the account's saved snapshots, newest first. */
-export async function savedSnapshots(): Promise<string[]> {
+export interface Saved {
+	name: string;
+	/** False while boat is still saving it; a fork from it would fail. */
+	ready: boolean;
+}
+
+/** The account's saved snapshots, newest first. */
+export async function savedSnapshots(): Promise<Saved[]> {
 	const [listing] = await boatJson(["snapshots", "--limit", "1"]);
 	const named = Array.isArray(listing?.named) ? (listing.named as Record<string, unknown>[]) : [];
 	return named
 		.filter((s) => typeof s.name === "string")
 		.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
-		.map((s) => s.name as string);
+		.map((s) => ({
+			name: s.name as string,
+			ready: s.status === undefined || s.status === "ready",
+		}));
 }
 
 export async function removeSnapshot(name: string): Promise<void> {
@@ -105,10 +114,17 @@ export async function remove(id: string): Promise<void> {
 	await boatJson(["delete", id, "--yes"]);
 }
 
+/** Deletes every machine with this label, including one whose `boat new` never returned. */
+export async function removeLabelled(label: string): Promise<void> {
+	await boatJson(["delete", "--label", label, "--yes"]);
+}
+
 /**
  * Runs a shell script on the machine, appending its output to `log` and passing each line to
  * `onLine`. Resolves with the script's exit code (124 after `timeout` seconds). Piped, `boat exec`
- * prints JSON frames; their stdout and stderr data is the output.
+ * prints JSON frames: stdout and stderr data, and an exit frame. Without an exit frame the script's
+ * fate is unknown (boat or the network failed), which throws rather than pass boat's own exit code
+ * off as the script's.
  */
 export async function run(
 	id: string,
@@ -138,9 +154,14 @@ export async function run(
 		partial = lines.pop() ?? "";
 		lines.forEach(onLine);
 	};
+	let exitCode: number | undefined;
 	const frames = async () => {
 		for await (const line of lines(proc.stdout)) {
-			emit(frameData(line));
+			const frame = parseFrame(line);
+			if (frame.type === "exit" && typeof frame.exitCode === "number") {
+				exitCode = frame.exitCode;
+			}
+			emit(frameData(frame, line));
 		}
 	};
 	const errors = async () => {
@@ -154,20 +175,37 @@ export async function run(
 		onLine(partial);
 	}
 	await new Promise<void>((resolve) => file.end(resolve));
-	return code;
+	if (exitCode !== undefined) {
+		return exitCode;
+	}
+	if (code === 124) {
+		return code;
+	}
+	throw new BoatError(
+		`boat exec on ${id} ended (exit ${code}) without the command's exit code; see ${log}`,
+	);
+}
+
+type Frame = { type?: string; data?: unknown; error?: unknown; exitCode?: unknown };
+
+function parseFrame(line: string): Frame {
+	try {
+		const value = JSON.parse(line) as unknown;
+		return typeof value === "object" && value !== null ? (value as Frame) : {};
+	} catch {
+		return {};
+	}
 }
 
 /** The output a frame carries; lines that are not frames pass through as they are. */
-function frameData(line: string): string {
-	try {
-		const frame = JSON.parse(line) as { type?: string; data?: unknown; error?: unknown };
-		if ((frame.type === "stdout" || frame.type === "stderr") && typeof frame.data === "string") {
-			return frame.data;
-		}
-		return typeof frame.error === "string" ? `boat: ${frame.error}\n` : "";
-	} catch {
-		return `${line}\n`;
+function frameData(frame: Frame, line: string): string {
+	if ((frame.type === "stdout" || frame.type === "stderr") && typeof frame.data === "string") {
+		return frame.data;
 	}
+	if (typeof frame.error === "string") {
+		return `boat: ${frame.error}\n`;
+	}
+	return Object.keys(frame).length > 0 ? "" : `${line}\n`;
 }
 
 async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {

@@ -9,8 +9,10 @@ import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -38,6 +40,11 @@ switch (args[0]) {
 		} else {
 			mkdirSync(home(id), { recursive: true });
 		}
+		const labels = args.flatMap((a, i) => (args[i - 1] === "--label" ? [a] : []));
+		writeFileSync(join(dir, "boxes", id, "labels"), labels.join("\n"));
+		if (process.env.FAKE_BOAT_HANG_NEW) {
+			await Bun.sleep(60_000);
+		}
 		out({ event: "created", id });
 		out({ event: "ready", id });
 		break;
@@ -49,7 +56,7 @@ switch (args[0]) {
 			cwd: source,
 		});
 		for (const path of files.stdout.toString().split("\0").filter(Boolean)) {
-			if (existsSync(join(source, path))) {
+			if (existsSync(join(source, path)) && !statSync(join(source, path)).isDirectory()) {
 				cpSync(join(source, path), join(to, path), { preserveTimestamps: true });
 			}
 		}
@@ -60,7 +67,19 @@ switch (args[0]) {
 		// Piped, the real CLI prints JSON frames instead of raw output.
 		const id = args[1] ?? "";
 		const script = (args.at(-1) ?? "").replaceAll("/home/user", home(id));
-		const proc = Bun.spawnSync(["bash", "-c", script], { cwd: home(id) });
+		if (process.env.FAKE_BOAT_EXEC_LOST && script.includes(process.env.FAKE_BOAT_EXEC_LOST)) {
+			out({ type: "started" });
+			process.exit(1);
+		}
+		const timeout = Number(flag("--timeout") ?? 0) * 1000;
+		const proc = Bun.spawnSync(["bash", "-c", script], {
+			cwd: home(id),
+			...(timeout ? { timeout } : {}),
+		});
+		if (proc.signalCode) {
+			out({ type: "stdout", data: proc.stdout.toString() });
+			process.exit(124);
+		}
 		out({ type: "started" });
 		out({ type: "stdout", data: proc.stdout.toString() });
 		out({ type: "stderr", data: proc.stderr.toString() });
@@ -97,8 +116,18 @@ switch (args[0]) {
 		break;
 	}
 	case "delete": {
-		rmSync(join(dir, "boxes", args[1] ?? ""), { recursive: true });
-		out({ deleted: args[1] });
+		const label = flag("--label");
+		const ids = label
+			? readdirSync(join(dir, "boxes")).filter((id) =>
+					readFileSync(join(dir, "boxes", id, "labels"), "utf8")
+						.split("\n")
+						.includes(label),
+				)
+			: [args[1] ?? ""];
+		for (const id of ids) {
+			rmSync(join(dir, "boxes", id), { recursive: true });
+		}
+		out({ deleted: ids });
 		break;
 	}
 	default:

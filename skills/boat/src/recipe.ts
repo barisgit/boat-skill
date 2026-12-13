@@ -95,7 +95,7 @@ function positive(value: unknown, fail: (m: string) => never): number {
  */
 export function snapshotName(recipe: Recipe, root: string): string {
 	const hasher = new Bun.CryptoHasher("sha256");
-	hasher.update(`${recipe.type}\0${recipe.setup}\0${recipe.warm}\0`);
+	hasher.update(`${recipe.setup}\0${recipe.warm}\0`);
 	for (const key of [...recipe.keys].sort()) {
 		const path = join(root, key);
 		hasher.update(`${key}\0`);
