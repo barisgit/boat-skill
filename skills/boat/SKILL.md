@@ -52,6 +52,7 @@ The base image already has Docker, Rust, Node, Bun, Python, git and `gh`. Pin th
 - Report the summary line and the lines that show the failure, not the whole log.
 - The exit code is the command's own. 124 means it hit the timeout. 125 means the tool failed, for example a broken recipe, a failed warm, or an API error. The machine is deleted in every case, also on Ctrl-C. If a delete fails, the summary says `still up`. `status` lists anything left over.
 - `--get PATH` downloads build outputs under the project after the run, into `~/.cache/boat-skill/out/<machine>/`.
+- `--base REF` (a branch or tag) gives the machine's repository `REF` at the commit where HEAD branched from it, with the pushed tree committed on top, so commands that select work by what changed since `REF` (`turbo --filter=...[main]`, `nx affected`) see the local change. Without it, the machine's `main` is its own sync history.
 - `--cold` starts from a bare machine and runs `setup` first; use it when the snapshot itself is suspect.
 - `--keep` leaves the machine up to inspect with `boat ssh ID`. Delete it with `boat delete ID --yes` when done.
 - `status` lists this skill's live machines, its saved snapshots, and the credit hours left.

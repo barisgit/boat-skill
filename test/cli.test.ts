@@ -142,6 +142,52 @@ describe("run", () => {
 	});
 });
 
+describe("--base", () => {
+	const commit = (message: string) =>
+		git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message);
+
+	test("the machine's REF is HEAD's merge base with it, so a diff against it lists what changed locally", () => {
+		commit("base");
+		cli("warm");
+		git("switch", "-qc", "feature");
+		writeFileSync(join(project, "a.txt"), "changed\n");
+		rmSync(join(project, "gone.txt"));
+		writeFileSync(join(project, "b.txt"), "b\n");
+		git("add", "-A");
+		commit("feature");
+		writeFileSync(join(project, "new.txt"), "untracked\n");
+		chmodSync(join(project, "deps.lock"), 0o755);
+		// main moves on after the branch point; the machine's main must not see it.
+		git("switch", "-q", "main");
+		writeFileSync(join(project, "later.txt"), "later\n");
+		git("add", "later.txt");
+		commit("later");
+		git("switch", "-q", "feature");
+		rmSync(join(project, "later.txt"), { force: true });
+
+		const script =
+			'git diff --name-status main | tr "\\t" " "; echo status=$(git status --porcelain | wc -l); git show main:a.txt main:gone.txt; [ "$(git merge-base main HEAD)" = "$(git rev-parse main)" ] && echo ancestor';
+		const result = cli("run", "--base", "main", "--json", "--", "bash", "-c", script);
+
+		expect(result.code).toBe(0);
+		const log = readFileSync(JSON.parse(result.out.trim()).log, "utf8");
+		expect(log).toContain(
+			"M a.txt\nA b.txt\nM deps.lock\nD gone.txt\nA new.txt\nstatus=0\na\nsoon deleted\nancestor\n",
+		);
+	});
+
+	test("REF must be a branch or tag", () => {
+		commit("base");
+		const sha = git("rev-parse", "HEAD").stdout.toString().trim();
+
+		const result = cli("run", "--base", sha, "--", "true");
+
+		expect(result.code).toBe(2);
+		expect(result.err).toContain("name a branch or tag");
+		expect(existsSync(join(fake, "calls.jsonl"))).toBe(false);
+	});
+});
+
 describe("sync edge cases and failures", () => {
 	test("a symlink re-pointed since the warm makes its new target look newer than the build", () => {
 		writeFileSync(join(project, "b.txt"), "b\n");

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import * as boat from "./boat.ts";
 import { type Context, cleanUp, runTask, type Summary, tail, warm } from "./jobs.ts";
 import { loadRecipe, RecipeError, TEMPLATE, TYPES } from "./recipe.ts";
+import { localBase } from "./sync.ts";
 
 const USAGE = `Run builds and CI on boat.dev machines forked from a warm snapshot of the project.
 
@@ -20,6 +21,8 @@ Options:
   --get PATH      after the run, download this path under the project (repeatable)
   --keep          leave the machine running afterwards, for inspection with boat ssh
   --cold          start from a fresh machine instead of the warm snapshot
+  --base REF      give the machine REF at the commit HEAD branched from it, with the pushed tree
+                  committed on top, so "changed since REF" tools select what changed locally
   --follow        print the command's output live (default: the last 30 lines at the end)
   --json          print the summary as one JSON line on stdout
 
@@ -39,6 +42,7 @@ function parse(argv: string[]) {
 			get: { type: "string", multiple: true, default: [] },
 			keep: { type: "boolean", default: false },
 			cold: { type: "boolean", default: false },
+			base: { type: "string" },
 			follow: { type: "boolean", default: false },
 			json: { type: "boolean", default: false },
 			help: { type: "boolean", short: "h", default: false },
@@ -89,6 +93,7 @@ interface RunFlags {
 	get: string[];
 	keep: boolean;
 	cold: boolean;
+	base?: string | undefined;
 	follow: boolean;
 	json: boolean;
 }
@@ -100,12 +105,22 @@ async function run(ctx: Context, task: string | undefined, raw: string[], flags:
 		console.error(`name a task (${known}) or pass a command after --`);
 		return 2;
 	}
+	let base: ReturnType<typeof localBase> | undefined;
+	if (flags.base !== undefined) {
+		try {
+			base = localBase(ctx.root, flags.base);
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : error);
+			return 2;
+		}
+	}
 	const summary = await runTask(ctx, {
 		label: raw[0] ?? task ?? "cmd",
 		script,
 		gets: flags.get,
 		keep: flags.keep,
 		cold: flags.cold,
+		...(base ? { base } : {}),
 	});
 	report(summary, flags.json, flags.follow);
 	return summary.exitCode;

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import * as boat from "./boat.ts";
 import { type Recipe, snapshotName } from "./recipe.ts";
-import { localManifest, STATE, SYNC_SCRIPT, WORK } from "./sync.ts";
+import { type Base, localManifest, STATE, SYNC_SCRIPT, WORK } from "./sync.ts";
 
 /** Dollars per machine hour, for the estimate in the summary. */
 const RATES: Record<string, number> = { small: 0.018, default: 0.036, large: 0.072, xlarge: 0.2 };
@@ -88,16 +88,25 @@ async function machine<T>(
 }
 
 /** Pushes the project and reconciles it with the snapshot's copy (see SYNC_SCRIPT). */
-async function sync(ctx: Context, id: string, log: string): Promise<void> {
+async function sync(ctx: Context, id: string, log: string, base?: Base): Promise<void> {
 	const begun = Date.now();
-	const manifestFile = join(ctx.cache, `manifest-${id}.json`);
+	const files: [string, string, unknown][] = [
+		[join(ctx.cache, `manifest-${id}.json`), "manifest.new", localManifest(ctx.root)],
+	];
+	if (base) {
+		files.push([join(ctx.cache, `base-${id}.json`), "base.json", base]);
+	}
 	mkdirSync(ctx.cache, { recursive: true });
-	writeFileSync(manifestFile, JSON.stringify(localManifest(ctx.root)));
 	try {
 		await boat.run(id, `mkdir -p ${STATE}`, 60, log);
-		await boat.upload(id, manifestFile, `${STATE}/manifest.new`);
+		for (const [local, name, content] of files) {
+			writeFileSync(local, JSON.stringify(content));
+			await boat.upload(id, local, `${STATE}/${name}`);
+		}
 	} finally {
-		rmSync(manifestFile, { force: true });
+		for (const [local] of files) {
+			rmSync(local, { force: true });
+		}
 	}
 	await syncPhase(id, "before", log);
 	await boat.push(id, ctx.root, WORK);
@@ -169,6 +178,8 @@ export interface RunOptions {
 	gets: string[];
 	keep: boolean;
 	cold: boolean;
+	/** Recreates this ref's merge base with HEAD under the pushed tree (see `localBase`). */
+	base?: Base;
 }
 
 /** Runs one command on a machine forked from the warm snapshot, warming one first if none exists. */
@@ -182,7 +193,7 @@ export async function runTask(ctx: Context, options: RunOptions): Promise<Summar
 
 	const { result: exitCode, up } = await machine(ctx, from, options.keep, async (id) => {
 		sandbox = id;
-		await sync(ctx, id, log);
+		await sync(ctx, id, log, options.base);
 		if (!from) {
 			await setup(ctx, id, log);
 		}
