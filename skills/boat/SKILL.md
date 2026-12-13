@@ -44,7 +44,7 @@ ci = "cargo fmt --check && cargo clippy -- -D warnings && cargo test"
 CARGO_TERM_COLOR = "never"
 ```
 
-The base image already has Docker, Rust, Node, Bun, Python, git and `gh`. Pin the versions the project needs in `setup`. Commands run in `bash -l` from `/home/user/work`.
+The base image already has Docker, Rust, Node, Bun, Python, git and `gh`. Pin the versions the project needs in `setup`. Commands run in `bash -l` from `/home/user/work`, which reads `~/.profile` but not `~/.bashrc`, so a tool that `setup` installs outside the PATH needs `echo 'export PATH=…' >> ~/.profile`; otherwise the image's own version runs.
 
 ## Running
 
